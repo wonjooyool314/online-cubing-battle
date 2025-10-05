@@ -68,8 +68,9 @@
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-app.js";
   import { getAnalytics } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-analytics.js";
-  import { getFirestore, collection, getDocs, addDoc, updateDoc, doc, onSnapshot } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js";
+  import { getFirestore, collection, getDocs, getDoc, addDoc, updateDoc, doc, onSnapshot } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-firestore.js";
   import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-auth.js";
+  import { getDatabase, ref, onDisconnect, set, onValue } from "https://www.gstatic.com/firebasejs/12.2.1/firebase-database.js";
 
   // Firebase config
   const firebaseConfig = {
@@ -87,6 +88,7 @@
   const analytics = getAnalytics(app);
   const auth = getAuth(app);
   const db = getFirestore(app);
+  const rtdb = getDatabase(app);
   const provider = new GoogleAuthProvider();
 
   const params = new URLSearchParams(window.location.search);
@@ -100,6 +102,17 @@
 
   const myPersonId = sessionStorage.getItem("myPersonId");
   //console.log("나는 이 문서:", myPersonId);
+
+  const presenceRef = ref(rtdb, `presence/${roomId}/${myPersonId}`);
+  // 접속 시 true
+  set(presenceRef, true);
+  // 연결이 끊어지면 자동으로 삭제
+  onDisconnect(presenceRef).remove();
+
+   async function getPersonData(personId) {
+    const personDoc = await getDoc(doc(db, "rooms", roomId, "people", personId));
+    return personDoc.exists() ? personDoc.data() : null;
+  }
 
   var rms = await loadRooms();
   var pp = await loadPeople();
@@ -135,51 +148,34 @@
     console.log("New room ID:", docRef.id);
   }
 
-  async function tableRefresh() {
+   async function tableRefresh(onlineList) {
     rt.innerHTML = ort;
-    op = 0;
-    pp.forEach(p => {
-      // console.log(p.data().lastActive, now);
-      if (p.data().lastActive > now - 10000){
-        op++;
-        var temptd = document.createElement("td");
-        temptd.innerHTML = p.data().name;
-        if (p.id == myPersonId) {
-          temptd.style.color = "blue";
-          temptd.style.fontWeight = "bold";
-          myPersonDoc = p.ref;
-        }
-        rt.children[1].children[0].appendChild(temptd);
 
-        temptd = document.createElement("td");
-        temptd.innerHTML = p.data().mean == -1 ? "DNF" : p.data().mean;
-        rt.children[1].children[1].appendChild(temptd);
+    for (const personId of Object.keys(onlineList || {})) {
+      const data = await getPersonData(personId);
+      if (!data) continue;
 
-        temptd = document.createElement("td");
-        temptd.innerHTML = p.data().wins;
-        rt.children[1].children[2].appendChild(temptd);
-        // console.log(rt.children[1]);
+      var temptd = document.createElement("td");
+      temptd.innerHTML = data.name;
+      if (personId === myPersonId) {
+        temptd.style.fontWeight = "bold";
+        temptd.style.color = "blue";
       }
-    });
+      rt.children[1].children[0].appendChild(temptd);
+
+      temptd = document.createElement("td");
+      temptd.innerHTML = data.mean == -1 ? "DNF" : data.mean;
+      rt.children[1].children[1].appendChild(temptd);
+
+      temptd = document.createElement("td");
+      temptd.innerHTML = data.wins;
+      rt.children[1].children[2].appendChild(temptd);
+    }
   }
 
-  await updateDoc(myPersonDoc, { lastActive: now });
-  await tableRefresh();
-
-  async function updateLoop() {
-    now = Date.now();
-    pp = await loadPeople();
-    await updateDoc(myPersonDoc, { lastActive: now });
-    await tableRefresh();
-    setTimeout(updateLoop, 5000);
-  }
-  updateLoop();
-
-  // onSnapshot(collection(db, "rooms", roomId, "people"), async (snapshot) =>{
-  //   now = Date.now();
-  //   pp = await loadPeople();
-  //   await updateDoc(myPersonDoc, { lastActive: now });
-  //   await tableRefresh();
-  // }); 
+  onValue(ref(rtdb, `presence/${roomId}`), async (snapshot) => {
+    const onlineList = snapshot.val();
+    await tableRefresh(onlineList);
+  });
 </script>
 </html>
